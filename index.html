@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>中區旅遊路線挑戰賽</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap');
+        
+        body { 
+            font-family: 'Noto Sans TC', sans-serif; 
+            touch-action: none; 
+            background: #0f172a; 
+            margin: 0;
+            overflow: hidden;
+        }
+
+        #map { height: 100vh; width: 100%; z-index: 1; }
+
+        .glass-panel { 
+            background: rgba(255, 255, 255, 0.95); 
+            backdrop-filter: blur(12px); 
+            border: 1px solid rgba(255, 255, 255, 0.4); 
+        }
+
+        .ui-overlay { position: fixed; z-index: 1000; pointer-events: none; }
+        .interactive { pointer-events: auto; }
+        
+        .map-control-btn {
+            @apply w-14 h-14 bg-white rounded-2xl shadow-xl flex flex-col items-center justify-center text-slate-700 hover:bg-slate-50 active:scale-90 transition-all border border-slate-200;
+        }
+        .map-control-btn.active {
+            @apply bg-indigo-600 text-white border-indigo-600 ring-4 ring-indigo-200;
+        }
+
+        .selection-panel {
+            transition: all 0.5s cubic-bezier(0.4, 0, 0.2, 1);
+            max-height: 0;
+            opacity: 0;
+            overflow: hidden;
+        }
+        .selection-panel.active {
+            max-height: 800px;
+            opacity: 1;
+            margin-top: 1.5rem;
+        }
+
+        .leaflet-control-attribution { display: none !important; }
+        
+        .replay-overlay {
+            position: fixed; inset: 0; 
+            background: rgba(15, 23, 42, 0.7);
+            z-index: 3000; display: none; align-items: center; justify-content: center;
+        }
+
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(20px) scale(0.9); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .rank-item { animation: slideIn 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+
+        .landmark-red { color: #e11d48; font-weight: 900; }
+        .target-hint { @apply inline-block px-1.5 py-0.5 bg-rose-100 text-rose-600 rounded text-[10px] font-black mr-1; }
+
+        .modal-overlay {
+            position: fixed; inset: 0; background: rgba(15, 23, 42, 0.9);
+            z-index: 6000; display: none; align-items: center; justify-content: center;
+        }
+
+        .team-tab {
+            @apply cursor-pointer w-10 py-2 rounded-xl text-center border-2 transition-all;
+        }
+        .team-tab.active {
+            @apply border-indigo-600 bg-white scale-110 shadow-lg ring-4 ring-indigo-100;
+        }
+        .team-tab.done {
+            @apply bg-emerald-50 border-emerald-200 opacity-60;
+        }
+        .team-tab.pending {
+            @apply bg-slate-50 border-transparent;
+        }
+        
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .click-hint {
+            width: 20px; height: 20px;
+            background: rgba(79, 70, 229, 0.4);
+            border: 2px solid white;
+            border-radius: 50%;
+            pointer-events: none;
+            position: absolute;
+            transform: translate(-50%, -50%);
+            animation: ping 0.6s cubic-bezier(0, 0, 0.2, 1) forwards;
+        }
+        @keyframes ping {
+            0% { transform: translate(-50%, -50%) scale(0.5); opacity: 1; }
+            100% { transform: translate(-50%, -50%) scale(2.5); opacity: 0; }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 初始選單 (Level Selection) -->
+    <div id="mainMenu" class="fixed inset-0 z-[5000] bg-slate-950 flex items-center justify-center p-4">
+        <div class="max-w-xl w-full bg-white rounded-[3rem] shadow-2xl overflow-hidden border border-slate-800 flex flex-col max-h-[90vh]">
+            <div class="bg-indigo-600 p-8 text-white text-center">
+                <h1 class="text-3xl font-black tracking-tighter">📍 路線規劃小組賽</h1>
+                <p class="text-indigo-100 text-xs mt-2 uppercase tracking-widest font-bold">Taichung City Challenge</p>
+            </div>
+            <div class="p-8 overflow-y-auto">
+                <div class="grid gap-3">
+                    <button onclick="selectLevel(1)" id="level1Btn" class="level-option w-full p-5 rounded-3xl border-4 border-slate-100 text-left hover:border-indigo-300 transition-all">
+                        <div class="flex justify-between mb-1">
+                            <span class="bg-indigo-100 text-indigo-600 px-3 py-1 rounded-lg font-black text-[10px]">Level 01</span>
+                            <span class="text-[10px] text-slate-400 font-bold">3 景點</span>
+                        </div>
+                        <h3 class="text-lg font-black text-slate-800">中區旅遊路線第一關</h3>
+                    </button>
+                    <button onclick="selectLevel(2)" id="level2Btn" class="level-option w-full p-5 rounded-3xl border-4 border-slate-100 text-left hover:border-emerald-300 transition-all">
+                        <div class="flex justify-between mb-1">
+                            <span class="bg-emerald-100 text-emerald-600 px-3 py-1 rounded-lg font-black text-[10px]">Level 02</span>
+                            <span class="text-[10px] text-slate-400 font-bold">4 景點</span>
+                        </div>
+                        <h3 class="text-lg font-black text-slate-800">中區旅遊路線第二關</h3>
+                    </button>
+                    <button onclick="selectLevel(3)" id="level3Btn" class="level-option w-full p-5 rounded-3xl border-4 border-slate-100 text-left hover:border-rose-300 transition-all">
+                        <div class="flex justify-between mb-1">
+                            <span class="bg-rose-100 text-rose-600 px-3 py-1 rounded-lg font-black text-[10px]">Level 03</span>
+                            <span class="text-[10px] text-slate-400 font-bold">6 景點</span>
+                        </div>
+                        <h3 class="text-lg font-black text-rose-600">中區旅遊路線第三關</h3>
+                    </button>
+                </div>
+                
+                <div id="confirmPanel" class="selection-panel">
+                    <div class="bg-slate-50 border-2 border-slate-200 rounded-3xl p-6">
+                        <div class="flex items-center gap-2 mb-3">
+                            <span class="text-2xl">📖</span>
+                            <h3 class="text-lg font-black text-slate-900">任務背景</h3>
+                        </div>
+                        <p id="scenarioMenuText" class="text-sm text-slate-600 leading-relaxed mb-6 italic">
+                            請選擇一個關卡來查看情境描述...
+                        </p>
+                        <button onclick="showTeamQuery()" class="w-full bg-indigo-600 text-white font-black py-4 rounded-2xl shadow-xl hover:bg-indigo-700 active:scale-95 transition-all">
+                            接受挑戰並開始
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 詢問組數彈窗 (Team Config) -->
+    <div id="teamQueryModal" class="modal-overlay">
+        <div class="interactive bg-white rounded-[3rem] p-10 w-full max-w-sm shadow-2xl text-center">
+            <h3 class="text-2xl font-black text-slate-900 mb-2">參賽小組設定</h3>
+            <p class="text-slate-400 text-xs font-bold mb-8">請問本次挑戰有多少個小組？</p>
+            <div class="flex items-center justify-center gap-6 mb-10">
+                <button onclick="adjustTeamCount(-1)" class="w-12 h-12 rounded-full border-2 border-slate-200 flex items-center justify-center text-2xl font-black text-slate-400">-</button>
+                <span id="teamCountInput" class="text-5xl font-black text-indigo-600">5</span>
+                <button onclick="adjustTeamCount(1)" class="w-12 h-12 rounded-full border-2 border-slate-200 flex items-center justify-center text-2xl font-black text-slate-400">+</button>
+            </div>
+            <button id="finalStartBtn" class="w-full bg-indigo-600 text-white font-black py-4 rounded-2xl shadow-xl">確認並進入地圖</button>
+        </div>
+    </div>
+
+    <!-- 左側工具欄 -->
+    <div class="ui-overlay top-1/2 -translate-y-1/2 left-6 flex flex-col gap-4">
+        <div class="flex flex-col gap-2 bg-white/80 p-2 rounded-3xl shadow-2xl border border-white backdrop-blur">
+            <button id="zoomInBtn" class="interactive map-control-btn !w-12 !h-12 !rounded-xl !bg-white"><span class="text-2xl font-bold">+</span></button>
+            <button id="zoomOutBtn" class="interactive map-control-btn !w-12 !h-12 !rounded-xl !bg-white"><span class="text-2xl font-bold">-</span></button>
+        </div>
+        <div class="flex flex-col gap-3 bg-white/80 p-2 rounded-3xl shadow-2xl border border-white backdrop-blur">
+            <button id="dragModeBtn" class="interactive map-control-btn active"><span class="text-[10px] font-black uppercase mb-1">✋</span><span class="text-[9px] font-black">拖動</span></button>
+            <button id="drawModeBtn" class="interactive map-control-btn"><span class="text-[10px] font-black uppercase mb-1">✍️</span><span class="text-[9px] font-black">描繪</span></button>
+        </div>
+    </div>
+
+    <!-- 任務情境 -->
+    <div class="ui-overlay top-24 right-6 hidden md:block" id="scenarioContainer">
+        <div id="scenarioBox" class="interactive w-80 glass-panel rounded-3xl shadow-xl p-5 border border-white/50">
+            <div class="flex items-center justify-between mb-3 cursor-pointer" onclick="toggleScenario()">
+                <div class="flex items-center gap-2"><span class="text-lg">📖</span><h4 class="font-black text-slate-800 text-sm">任務情境</h4></div>
+                <span id="scenarioArrow" class="text-xs text-slate-400 transition-transform">▼</span>
+            </div>
+            <div id="scenarioContent">
+                <p id="scenarioOverlayText" class="text-xs text-slate-600 leading-relaxed font-medium">載入中...</p>
+                <div class="mt-4 p-3 bg-slate-50 rounded-2xl border border-slate-100">
+                    <p class="text-[9px] text-slate-400 font-bold uppercase tracking-tight mb-2">本次目標景點</p>
+                    <div id="targetListHint" class="flex flex-wrap gap-1"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 頂部切換欄 -->
+    <div class="ui-overlay top-0 left-0 right-0 p-6">
+        <div class="interactive w-full max-w-5xl mx-auto glass-panel rounded-[2rem] shadow-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-6 border border-white/50">
+            <div class="flex items-center gap-3 bg-indigo-50 px-4 py-2 rounded-xl border border-indigo-100 shrink-0">
+                <span class="bg-indigo-600 text-white px-2 py-0.5 rounded font-black text-[10px]">LEVEL</span>
+                <span id="gameTargetDisplay" class="font-black text-slate-900 text-sm whitespace-nowrap">載入中...</span>
+            </div>
+            <div class="flex items-center gap-2 overflow-x-auto pb-1 max-w-full no-scrollbar" id="teamStatusGrid"></div>
+        </div>
+    </div>
+
+    <!-- 底部操作區 -->
+    <div class="ui-overlay bottom-10 left-0 right-0 p-4 flex justify-center">
+        <div class="interactive w-full max-w-md glass-panel rounded-[3rem] shadow-2xl p-6 text-center border border-white/50">
+            <div class="flex justify-between items-center mb-5 px-2">
+                <div class="text-left">
+                    <p class="text-[10px] font-black text-slate-400 uppercase tracking-widest">Active Team</p>
+                    <h2 class="text-xl font-black text-slate-900">第 <span id="activeTeamNum">1</span> 小組</h2>
+                </div>
+                <div class="flex gap-2">
+                    <button id="undoBtn" class="bg-rose-50 text-rose-600 border border-rose-100 font-black px-5 py-2.5 rounded-2xl text-xs hover:bg-rose-100">撤回筆劃</button>
+                    <button id="resetBtn" class="bg-slate-100 text-slate-400 font-black px-5 py-2.5 rounded-2xl text-xs hover:bg-slate-200">清除全部</button>
+                </div>
+            </div>
+            <button id="submitBtn" class="w-full bg-slate-900 text-white font-black py-4 rounded-2xl shadow-xl text-sm active:scale-95 transition-all hover:bg-slate-800">儲存軌跡並完成</button>
+            <p class="mt-3 text-[10px] text-slate-400 font-bold">「撤回」將刪除上一個完整的連續線條或點擊連線</p>
+        </div>
+    </div>
+
+    <!-- 結算動效 (Replay Overlay) -->
+    <div id="replayOverlay" class="replay-overlay">
+        <div class="interactive w-full max-w-sm bg-white rounded-[3rem] p-10 shadow-2xl text-center mx-4">
+            <div class="w-20 h-20 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-6"><span class="text-3xl">🏃</span></div>
+            <h2 class="text-2xl font-black text-slate-900 mb-2">軌跡存檔中</h2>
+            <div class="grid grid-cols-2 gap-4 mt-6">
+                <div class="bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                    <p class="text-[10px] font-bold text-slate-400 uppercase">距離</p>
+                    <p class="text-2xl font-black text-indigo-600"><span id="replayDist">0</span>m</p>
+                </div>
+                <div class="bg-slate-50 p-4 rounded-2xl border border-slate-100">
+                    <p class="text-[10px] font-bold text-slate-400 uppercase">步數</p>
+                    <p class="text-2xl font-black text-emerald-600"><span id="replaySteps">0</span></p>
+                </div>
+            </div>
+            <div class="mt-8 w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                <div id="replayProgress" class="bg-indigo-500 h-full w-0 transition-all"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 排名彈窗 (Ranking) -->
+    <div id="aiModal" class="hidden fixed inset-0 bg-slate-950/95 z-[6000] flex items-center justify-center p-4">
+        <div class="interactive w-full max-w-lg bg-white rounded-[3.5rem] shadow-2xl p-10 text-center">
+            <h3 class="font-black text-3xl text-slate-900 mb-4">🏆 小組賽排名揭曉</h3>
+            <p id="rankHint" class="text-slate-400 text-sm mb-8 font-bold uppercase tracking-widest">揭曉中...</p>
+            <div id="rankContainer" class="flex flex-col-reverse gap-3 mb-10 text-left"></div>
+            <div class="flex flex-col gap-3">
+                <button id="revealNextBtn" class="w-full bg-indigo-600 text-white font-black py-5 rounded-2xl text-lg shadow-lg">揭曉下一名</button>
+                <button id="restartBtn" class="hidden w-full bg-slate-100 text-slate-400 font-black py-4 rounded-2xl hover:bg-slate-200">重新開局</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <script>
+        const START_POS = [24.1372, 120.6868];
+        const STEP_LENGTH = 0.7; 
+        const ALL_LOCS = {
+            station:  { id: 'station', name: "台中火車站", coords: [24.1372, 120.6868] },
+            market:   { id: 'market', name: "第二市場", coords: [24.1424, 120.6789] },
+            miyahara: { id: 'miyahara', name: "宮原眼科", coords: [24.1378, 120.6835] },
+            river:    { id: 'river', name: "柳川水岸步道", coords: [24.1428, 120.6775] }, 
+            asean:    { id: 'asean', name: "東協廣場", coords: [24.1394, 120.6836] },
+            hall:     { id: 'hall', name: "台中州廳", coords: [24.13788, 120.67945] },
+            temple:   { id: 'temple', name: "萬春宮", coords: [24.1421, 120.6815] },
+            cake:     { id: 'cake', name: "太陽餅博物館", coords: [24.1396, 120.6822] }
+        };
+
+        const LEVELS = {
+            1: { name: "中區旅遊路線第一關", targets: [ALL_LOCS.market, ALL_LOCS.miyahara, ALL_LOCS.river], scenario: "張先生今天來到了<span class='landmark-red'>台中火車站</span>，他先去<span class='landmark-red'>第二市場</span>吃了午餐，接著來到<span class='landmark-red'>宮原眼科</span>吃冰。最後在<span class='landmark-red'>柳川水岸步道</span>散步，並回到<span class='landmark-red'>台中火車站</span>。" },
+            2: { name: "中區旅遊路線第二關", targets: [ALL_LOCS.asean, ALL_LOCS.hall, ALL_LOCS.market, ALL_LOCS.temple], scenario: "黃小姐在<span class='landmark-red'>台中火車站</span>下車，要去<span class='landmark-red'>東協廣場</span>、<span class='landmark-red'>台中州廳</span>、<span class='landmark-red'>第二市場</span>和<span class='landmark-red'>萬春宮</span>，最後回到<span class='landmark-red'>台中車站</span>。" },
+            3: { name: "中區旅遊路線第三關", targets: [ALL_LOCS.asean, ALL_LOCS.market, ALL_LOCS.miyahara, ALL_LOCS.hall, ALL_LOCS.cake, ALL_LOCS.temple], scenario: "李小姐想去地圖上所有標記的景點，請幫她規劃最省力的最短路線回<span class='landmark-red'>台中火車站</span>。" }
+        };
+        
+        let map, drawingPolyline, replayPolyline;
+        let isDrawing = false, isDragging = false, drawModeActive = false, currentTeamIdx = 0, activeLevel = null;
+        let totalTeams = 5;
+        let teamPaths = [], strokeHistory = [], teamData = [];
+        let currentStrokePoints = [];
+        let sortedRanks = [], currentRevealIdx = 0;
+
+        function selectLevel(lv) {
+            activeLevel = LEVELS[lv];
+            document.querySelectorAll('.level-option').forEach(el => el.classList.remove('border-indigo-600', 'bg-indigo-50', 'ring-4', 'ring-indigo-100'));
+            document.getElementById(`level${lv}Btn`).classList.add('border-indigo-600', 'bg-indigo-50', 'ring-4', 'ring-indigo-100');
+            document.getElementById('scenarioMenuText').innerHTML = activeLevel.scenario;
+            document.getElementById('confirmPanel').classList.add('active');
+        }
+
+        function showTeamQuery() {
+            document.getElementById('teamQueryModal').style.display = 'flex';
+        }
+
+        function adjustTeamCount(val) {
+            let count = parseInt(document.getElementById('teamCountInput').innerText);
+            count += val;
+            if (count < 1) count = 1;
+            if (count > 10) count = 10;
+            document.getElementById('teamCountInput').innerText = count;
+            totalTeams = count;
+        }
+
+        document.getElementById('finalStartBtn').onclick = () => {
+            document.getElementById('teamQueryModal').style.display = 'none';
+            document.getElementById('mainMenu').style.display = 'none';
+            document.getElementById('scenarioContainer').classList.remove('hidden');
+            document.getElementById('scenarioOverlayText').innerHTML = activeLevel.scenario;
+            
+            const targetListHint = document.getElementById('targetListHint');
+            targetListHint.innerHTML = '';
+            activeLevel.targets.forEach(t => { targetListHint.innerHTML += `<span class="target-hint">${t.name}</span>`; });
+
+            teamPaths = Array.from({ length: totalTeams }, () => []);
+            strokeHistory = Array.from({ length: totalTeams }, () => []);
+            teamData = Array.from({ length: totalTeams }, () => null);
+
+            initGame();
+        };
+
+        function toggleScenario() {
+            const box = document.getElementById('scenarioBox');
+            const content = document.getElementById('scenarioContent');
+            const arrow = document.getElementById('scenarioArrow');
+            if (content.style.display === 'none') {
+                content.style.display = 'block';
+                arrow.style.transform = 'rotate(0deg)'; box.style.width = '20rem';
+            } else {
+                content.style.display = 'none';
+                arrow.style.transform = 'rotate(-90deg)'; box.style.width = '10rem';
+            }
+        }
+
+        function initGame() {
+            document.getElementById('gameTargetDisplay').innerText = activeLevel.name;
+            map = L.map('map', { zoomControl: false, doubleClickZoom: false }).setView(START_POS, 17);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png').addTo(map);
+            drawingPolyline = L.polyline([], { color: '#4f46e5', weight: 8, opacity: 0.7, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            replayPolyline = L.polyline([], { color: '#f59e0b', weight: 12, opacity: 0.9, lineCap: 'round', lineJoin: 'round' }).addTo(map);
+            
+            L.circleMarker(START_POS, { radius: 12, fillColor: "#e11d48", color: "#fff", weight: 4, fillOpacity: 1 }).addTo(map).bindTooltip("📍 起點/終點", { permanent: true, direction: 'top', className: 'font-black text-rose-600' });
+
+            Object.values(ALL_LOCS).forEach(t => {
+                if(t.id === 'station') return;
+                const isTarget = activeLevel.targets.some(target => target.id === t.id);
+                L.marker(t.coords).addTo(map).bindTooltip(isTarget ? `⭐ ${t.name}` : t.name, { 
+                    permanent: true, direction: 'bottom', className: isTarget ? 'font-black text-rose-600' : 'text-slate-400'
+                });
+            });
+            setupControls(); bindDrawingEvents(); updateTeamGrid();
+        }
+
+        function setupControls() {
+            document.getElementById('zoomInBtn').onclick = () => map.zoomIn();
+            document.getElementById('zoomOutBtn').onclick = () => map.zoomOut();
+            const dragBtn = document.getElementById('dragModeBtn');
+            const drawBtn = document.getElementById('drawModeBtn');
+            dragBtn.onclick = () => { drawModeActive = false; map.dragging.enable(); map.touchZoom.enable(); dragBtn.classList.add('active'); drawBtn.classList.remove('active'); document.getElementById('map').style.cursor = 'grab'; };
+            drawBtn.onclick = () => { drawModeActive = true; map.dragging.disable(); map.touchZoom.disable(); drawBtn.classList.add('active'); dragBtn.classList.remove('active'); document.getElementById('map').style.cursor = 'crosshair'; };
+        }
+
+        function bindDrawingEvents() {
+            function showClickHint(e) {
+                const hint = document.createElement('div');
+                hint.className = 'click-hint';
+                hint.style.left = e.clientX + 'px';
+                hint.style.top = e.clientY + 'px';
+                document.body.appendChild(hint);
+                setTimeout(() => hint.remove(), 600);
+            }
+
+            map.on('mousedown touchstart', (e) => {
+                if (!drawModeActive || e.originalEvent.target.closest('.interactive')) return;
+                isDrawing = true; 
+                isDragging = false; 
+                currentStrokePoints = [map.mouseEventToLatLng(e.originalEvent)];
+            });
+
+            map.on('mousemove touchmove', (e) => {
+                if (!isDrawing) return;
+                isDragging = true; 
+                const pt = map.mouseEventToLatLng(e.originalEvent);
+                currentStrokePoints.push(pt); 
+                drawingPolyline.addLatLng(pt);
+            });
+
+            // 點擊連線邏輯
+            map.on('click', (e) => {
+                if (!drawModeActive || e.originalEvent.target.closest('.interactive')) return;
+                if (!isDragging) {
+                    showClickHint(e.originalEvent);
+                    const pt = e.latlng;
+                    const history = strokeHistory[currentTeamIdx];
+                    
+                    if (history.length === 0) {
+                        // 如果是全新的起點
+                        history.push([pt]);
+                    } else {
+                        // 點擊連線：獲取上一個筆劃的最後一個點，並與當前點組成「一個新的筆劃」
+                        const lastStroke = history[history.length - 1];
+                        const lastPoint = lastStroke[lastStroke.length - 1];
+                        // 將這次「點擊連線」視為一個獨立的筆劃 [起點, 終點]，這樣撤回時會整條消失
+                        history.push([lastPoint, pt]);
+                    }
+                    refreshTeamPath();
+                }
+            });
+
+            const finishStroke = () => { 
+                if (isDrawing && isDragging && currentStrokePoints.length > 1) { 
+                    strokeHistory[currentTeamIdx].push([...currentStrokePoints]); 
+                    refreshTeamPath(); 
+                }
+                isDrawing = false; 
+                isDragging = false;
+            };
+
+            window.addEventListener('mouseup', finishStroke);
+            window.addEventListener('touchend', finishStroke);
+            
+            // 撤回功能優化：現在直接 Pop 掉最後一個陣列 (整筆劃)
+            document.getElementById('undoBtn').onclick = () => { 
+                if (strokeHistory[currentTeamIdx].length > 0) { 
+                    strokeHistory[currentTeamIdx].pop(); // 直接刪除最後一個筆劃
+                    refreshTeamPath(); 
+                } 
+            };
+            
+            document.getElementById('resetBtn').onclick = () => { strokeHistory[currentTeamIdx] = []; refreshTeamPath(); };
+            document.getElementById('submitBtn').onclick = saveTeamPath;
+        }
+
+        function switchTeam(idx) {
+            currentTeamIdx = idx;
+            document.getElementById('activeTeamNum').innerText = currentTeamIdx + 1;
+            refreshTeamPath();
+            updateTeamGrid();
+            map.panTo(START_POS);
+        }
+
+        function refreshTeamPath() {
+            // 合併所有筆劃為單一平滑軌跡供顯示
+            const fullPath = [].concat(...strokeHistory[currentTeamIdx]);
+            teamPaths[currentTeamIdx] = fullPath; 
+            drawingPolyline.setLatLngs(fullPath);
+            replayPolyline.setLatLngs([]);
+        }
+
+        async function saveTeamPath() {
+            if (teamPaths[currentTeamIdx].length < 2) return;
+            const overlay = document.getElementById('replayOverlay');
+            overlay.style.display = 'flex';
+            const path = teamPaths[currentTeamIdx];
+            replayPolyline.setLatLngs([]); 
+            let dist = 0;
+            
+            for (let i = 0; i < path.length; i++) {
+                replayPolyline.addLatLng(path[i]);
+                if (i > 0) dist += L.latLng(path[i-1]).distanceTo(path[i]);
+                document.getElementById('replayDist').innerText = Math.round(dist);
+                document.getElementById('replaySteps').innerText = Math.round(dist / STEP_LENGTH);
+                document.getElementById('replayProgress').style.width = `${(i / path.length) * 100}%`;
+                
+                if (i % 40 === 0) map.panTo(path[i]);
+                await new Promise(r => setTimeout(r, 4));
+            }
+            teamData[currentTeamIdx] = { dist: dist, steps: Math.round(dist / STEP_LENGTH) };
+            
+            setTimeout(() => {
+                overlay.style.display = 'none';
+                replayPolyline.setLatLngs([]);
+                updateTeamGrid();
+                
+                const allDone = teamData.every(d => d !== null);
+                if (allDone) {
+                    prepareRanking();
+                } else {
+                    const nextPending = teamData.findIndex((d, i) => d === null);
+                    if (nextPending !== -1) switchTeam(nextPending);
+                }
+            }, 600);
+        }
+
+        function updateTeamGrid() {
+            const grid = document.getElementById('teamStatusGrid'); grid.innerHTML = '';
+            for (let i = 0; i < totalTeams; i++) {
+                const active = currentTeamIdx === i; 
+                const done = teamData[i] !== null;
+                const statusClass = active ? 'active' : (done ? 'done' : 'pending');
+                const textClass = active ? 'text-indigo-600' : (done ? 'text-emerald-600' : 'text-slate-400');
+                
+                grid.innerHTML += `
+                    <div onclick="switchTeam(${i})" class="team-tab ${statusClass} interactive">
+                        <p class="text-[10px] font-black ${textClass}">T${i+1}</p>
+                        ${done ? '<p class="text-[8px] font-bold text-emerald-500">✓</p>' : ''}
+                    </div>`;
+            }
+        }
+
+        function prepareRanking() {
+            sortedRanks = teamData.map((d, i) => ({ team: i+1, dist: d.dist, steps: d.steps })).sort((a,b) => a.dist - b.dist); 
+            currentRevealIdx = totalTeams - 1; 
+            document.getElementById('rankContainer').innerHTML = '';
+            document.getElementById('aiModal').classList.remove('hidden');
+            document.getElementById('revealNextBtn').onclick = revealOne;
+            document.getElementById('restartBtn').onclick = () => location.reload();
+        }
+
+        function revealOne() {
+            if (currentRevealIdx < 0) return;
+            const r = sortedRanks[currentRevealIdx];
+            const rankNum = currentRevealIdx + 1;
+            const container = document.getElementById('rankContainer');
+            let medal = '•', extraClass = 'bg-slate-50 border-slate-100';
+            if (rankNum === 1) { medal = '🥇'; extraClass = 'border-amber-400 bg-amber-50 scale-105 shadow-xl'; }
+            else if (rankNum === 2) { medal = '🥈'; extraClass = 'border-slate-300 bg-slate-100'; }
+            else if (rankNum === 3) { medal = '🥉'; extraClass = 'border-orange-200 bg-orange-50'; }
+            
+            const itemHtml = `
+                <div class="rank-item flex justify-between items-center p-5 rounded-3xl border-2 mb-2 ${extraClass}">
+                    <div class="flex items-center gap-3">
+                        <span class="text-xl">${medal}</span>
+                        <span class="font-black text-slate-800 text-sm md:text-base">第 ${rankNum} 名：第 ${r.team} 小組</span>
+                    </div>
+                    <div class="text-right">
+                        <p class="font-black text-indigo-600 text-base md:text-lg">${Math.round(r.dist)}m</p>
+                        <p class="text-[10px] font-bold text-slate-400 uppercase tracking-tighter">👣 ${r.steps} 步</p>
+                    </div>
+                </div>`;
+            container.insertAdjacentHTML('afterbegin', itemHtml);
+            
+            if (rankNum === 1) {
+                confetti({ particleCount: 200, spread: 90, origin: { y: 0.6 } });
+                document.getElementById('revealNextBtn').classList.add('hidden');
+                document.getElementById('restartBtn').classList.remove('hidden');
+                document.getElementById('rankHint').innerText = '🎉 恭喜獲勝小組！';
+            } else { document.getElementById('rankHint').innerText = `已揭曉第 ${rankNum} 名`; }
+            currentRevealIdx--;
+        }
+    </script>
+</body>
+</html>
